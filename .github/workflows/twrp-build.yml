@@ -1,0 +1,83 @@
+name: Build TWRP Recovery with Kernel
+
+on:
+  push:
+    branches: [ "main", "fourteen" ]
+  pull_request:
+    branches: [ "main", "fourteen" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:20.04
+
+    steps:
+    - name: Checkout TWRP device tree
+      uses: actions/checkout@v4
+
+    - name: Clone kernel from device repository
+      run: |
+        git clone https://github.com/gtty6/device_boe_onn11TabletPro.git device-kernel
+        ls -la device-kernel/prebuilts/
+
+    - name: Install dependencies
+      run: |
+        apt-get update
+        apt-get install -y \
+          git curl wget python3 python3-pip \
+          openjdk-11-jdk openjdk-11-jdk-headless \
+          build-essential bc bison flex ccache \
+          libssl-dev libncurses-dev libelf-dev binutils-dev
+
+    - name: Install Repo tool
+      run: |
+        mkdir -p ~/.bin
+        curl https://storage.googleapis.com/git-repo-downloads/repo > ~/.bin/repo
+        chmod a+x ~/.bin/repo
+        echo "$HOME/.bin" >> $GITHUB_PATH
+
+    - name: Initialize TWRP environment
+      run: |
+        mkdir -p ~/twrp-build
+        cd ~/twrp-build
+        git config --global user.email "builder@github.com"
+        git config --global user.name "GitHub Builder"
+        repo init -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-14.1 --depth 1
+
+    - name: Sync TWRP sources
+      run: |
+        cd ~/twrp-build
+        repo sync -j4 --force-sync
+
+    - name: Copy device tree
+      run: |
+        mkdir -p ~/twrp-build/device/boe/onn11TabletPro
+        cp -r * ~/twrp-build/device/boe/onn11TabletPro/ || true
+
+    - name: Integrate kernel
+      run: |
+        mkdir -p ~/twrp-build/device/boe/onn11TabletPro/prebuilt
+        cp device-kernel/prebuilts/kernel ~/twrp-build/device/boe/onn11TabletPro/prebuilt/kernel
+
+    - name: Build TWRP recovery image
+      run: |
+        cd ~/twrp-build
+        source build/envsetup.sh
+        lunch omni_onn11TabletPro-eng
+        make recoveryimage -j4
+
+    - name: Upload recovery image
+      if: success()
+      uses: actions/upload-artifact@v3
+      with:
+        name: recovery-image
+        path: ~/twrp-build/out/target/product/onn11TabletPro/recovery.img
+
+    - name: Upload build log
+      if: failure()
+      uses: actions/upload-artifact@v3
+      with:
+        name: build-logs
+        path: ~/twrp-build/out/logs/
